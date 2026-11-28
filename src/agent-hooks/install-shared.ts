@@ -34,6 +34,10 @@ export function agentName(agent: HookAgent): string {
     return "Hermes";
   }
 
+  if (agent === "antigravity") {
+    return "Antigravity";
+  }
+
   if (agent === "topchester") {
     return "Topchester";
   }

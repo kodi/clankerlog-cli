@@ -161,6 +161,17 @@ Install the Topchester Stop hook:
 clankerlog integrations install topchester
 ```
 
+### Antigravity CLI
+
+Install the Antigravity CLI (`agy`) Stop hook:
+
+```bash
+clankerlog integrations install antigravity
+```
+
+This adds a named `clankerlog` hook to `~/.gemini/config/hooks.json`. Antigravity
+supplies the model on each Stop event, so no `--model` flag is needed.
+
 ### OpenClaw
 
 Install the global OpenClaw `message:sent` hook:
@@ -215,7 +226,7 @@ installing if a session is already open.
 ### Managing Hooks
 
 Supported agent names are `codex`, `claude`, `cursor`, `hermes`,
-`topchester`, `opencode`, `openclaw`, `pi`, and `omp`.
+`topchester`, `antigravity`, `opencode`, `openclaw`, `pi`, and `omp`.
 
 Preview an install without writing files:
 

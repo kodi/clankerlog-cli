@@ -19,6 +19,7 @@ export function registerSetupCommand(program: Command): void {
     .addOption(new Option("--cursor-config <path>").hideHelp())
     .addOption(new Option("--hermes-config <path>").hideHelp())
     .addOption(new Option("--topchester-config <path>").hideHelp())
+    .addOption(new Option("--antigravity-config <path>").hideHelp())
     .addOption(new Option("--opencode-plugin-path <path>").hideHelp())
     .addOption(new Option("--openclaw-hook-dir <path>").hideHelp())
     .addOption(new Option("--pi-extension-path <path>").hideHelp())

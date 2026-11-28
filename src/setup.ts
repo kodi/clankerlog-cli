@@ -33,6 +33,7 @@ export interface SetupOptions {
   readonly cursorConfig?: string | undefined;
   readonly hermesConfig?: string | undefined;
   readonly topchesterConfig?: string | undefined;
+  readonly antigravityConfig?: string | undefined;
   readonly opencodePluginPath?: string | undefined;
   readonly openclawHookDir?: string | undefined;
   readonly piExtensionPath?: string | undefined;
@@ -79,7 +80,7 @@ interface SetupResult {
   readonly uninstallCommand?: string | undefined;
 }
 
-const CONFIG_AGENTS = ["codex", "claude", "cursor", "hermes", "topchester"] as const;
+const CONFIG_AGENTS = ["codex", "claude", "cursor", "hermes", "topchester", "antigravity"] as const;
 
 const SETUP_AGENTS: readonly SetupAgentDefinition[] = [
   ...CONFIG_AGENTS.map((agent) => configAgentDefinition(agent)),
@@ -281,7 +282,7 @@ function configAgentDefinition(agent: HookAgent): SetupAgentDefinition {
   return {
     agent,
     displayName: agent === "claude" ? "Claude Code" : titleCase(agent),
-    executable: agent,
+    executable: agent === "antigravity" ? "agy" : agent,
     uninstallCommand: `clankerlog integrations uninstall ${agent}`,
     next: agent === "codex" ? "run /hooks in Codex if command approval is required" : undefined,
     status: async (options) => {
@@ -693,6 +694,11 @@ function defaultTargetPath(agent: SetupAgent, options: ResolvedSetupOptions): st
 }
 
 function discoveryDirectory(agent: SetupAgent, options: ResolvedSetupOptions): string {
+  if (agent === "antigravity") {
+    // ~/.gemini is shared with Gemini CLI; antigravity-cli is specific to `agy`.
+    return path.join(options.homeDirectory, ".gemini", "antigravity-cli");
+  }
+
   if (isConfigAgent(agent)) {
     return path.dirname(defaultTargetPath(agent, options));
   }
@@ -724,6 +730,9 @@ function configAgentPathOverride(agent: HookAgent, options: SetupOptions): strin
   }
   if (agent === "hermes") {
     return options.hermesConfig;
+  }
+  if (agent === "antigravity") {
+    return options.antigravityConfig;
   }
   return options.topchesterConfig;
 }
