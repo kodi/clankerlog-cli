@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { registerAntigravityHooksCommands } from "../agent-hooks/antigravity.js";
 import { registerClaudeHooksCommands } from "../agent-hooks/claude.js";
 import {
   handleHookStatus,
@@ -76,6 +77,7 @@ export function registerIntegrationsCommand(program: Command): void {
   registerCursorHooksCommands(groups);
   registerHermesHooksCommands(groups);
   registerTopchesterHooksCommands(groups);
+  registerAntigravityHooksCommands(groups);
   registerOpencodeHooksCommands(groups);
   registerPiHooksCommands(groups);
   registerOmpHooksCommands(groups);
@@ -91,6 +93,7 @@ export function handleListIntegrations(runtime: CliRuntime): void {
       "  cursor      Cursor stop hook",
       "  hermes      Hermes shell hook",
       "  topchester  Topchester Stop hook",
+      "  antigravity Antigravity CLI (agy) Stop hook",
       "  opencode    Opencode session.idle plugin",
       "  openclaw    OpenClaw message:sent hook",
       "  pi          Pi agent_end extension",

@@ -1,5 +1,9 @@
 import type { Command } from "commander";
 import {
+  handleAntigravityStopHook,
+  registerAntigravityHookCommand,
+} from "../agent-hooks/antigravity.js";
+import {
   handleClaudeSessionStartHook,
   handleClaudeStopHook,
   registerClaudeHookCommand,
@@ -17,6 +21,7 @@ import {
 } from "../agent-hooks/topchester.js";
 
 export {
+  handleAntigravityStopHook,
   handleClaudeSessionStartHook,
   handleClaudeStopHook,
   handleCodexStopHook,
@@ -35,4 +40,5 @@ export function registerHookCommand(program: Command): void {
   registerHermesHookCommand(hook);
   registerOpenClawHookCommand(hook);
   registerTopchesterHookCommand(hook);
+  registerAntigravityHookCommand(hook);
 }

@@ -6,7 +6,7 @@ import path from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { CliError } from "./errors.js";
 
-export type HookAgent = "codex" | "claude" | "cursor" | "hermes" | "topchester";
+export type HookAgent = "codex" | "claude" | "cursor" | "hermes" | "topchester" | "antigravity";
 
 export interface HookAgentDefinition {
   readonly agent: HookAgent;
@@ -57,7 +57,16 @@ interface StopHookLocation {
   readonly hook: HookConfigObject;
 }
 
+const ANTIGRAVITY_HOOK_NAME = "clankerlog";
+
 export const HOOK_AGENT_DEFINITIONS: Record<HookAgent, HookAgentDefinition> = {
+  antigravity: {
+    agent: "antigravity",
+    configPath: (homeDirectory: string) =>
+      path.join(homeDirectory, ".gemini", "config", "hooks.json"),
+    defaultTimeoutSeconds: 10,
+    statusMessage: "Sending ClankerLog clank",
+  },
   claude: {
     agent: "claude",
     configPath: (homeDirectory: string) => path.join(homeDirectory, ".claude", "settings.json"),
@@ -96,9 +105,13 @@ export function planInstallHook(
   agent: HookAgent,
   options: InstallHookOptions = {},
 ): HookTransformPlan {
-  const source = validateHookConfig(config);
+  const source = validateHookConfig(config, agent);
   const command = buildHookCommand(agent, options);
   const status = getHookStatus(source, agent);
+
+  if (agent === "antigravity") {
+    return planInstallAntigravityHook(source, command, status);
+  }
 
   if (agent === "claude") {
     return planInstallClaudeHook(source, command);
@@ -163,7 +176,11 @@ export async function installHookConfig(
 }
 
 export function planUninstallHook(config: unknown, agent: HookAgent): HookTransformPlan {
-  const source = validateHookConfig(config);
+  const source = validateHookConfig(config, agent);
+  if (agent === "antigravity") {
+    return planUninstallAntigravityHook(source);
+  }
+
   const locations = findClankerLogHooks(source, agent);
 
   if (locations.length === 0) {
@@ -212,8 +229,11 @@ export async function uninstallHookConfig(
 }
 
 export function getHookStatus(config: unknown, agent: HookAgent): HookStatus {
-  const source = validateHookConfig(config);
-  const hook = findClankerLogHooks(source, agent)[0]?.hook;
+  const source = validateHookConfig(config, agent);
+  const hook =
+    agent === "antigravity"
+      ? findAntigravityHooks(source)[0]?.hook
+      : findClankerLogHooks(source, agent)[0]?.hook;
   const command = getHookCommand(hook);
 
   return {
@@ -271,7 +291,7 @@ export async function loadHookConfigFile(
   }
 
   try {
-    return validateHookConfig(parsed);
+    return validateHookConfig(parsed, agent);
   } catch (error) {
     throw new CliError(`Hook config at ${configPath} is unsupported: ${formatCause(error)}.`);
   }
@@ -318,6 +338,10 @@ export function buildHookCommand(agent: HookAgent, options: InstallHookOptions =
     return "clankerlog hook topchester stop";
   }
 
+  if (agent === "antigravity") {
+    return "clankerlog hook antigravity stop";
+  }
+
   const model = options.model?.trim();
   const modelPrefix = model ? `CLANKERLOG_MODEL=${shellQuote(model)} ` : "";
   return `${modelPrefix}clankerlog hook claude stop`;
@@ -344,9 +368,13 @@ async function applyHookConfigFilePlan(
   };
 }
 
-export function validateHookConfig(config: unknown): HookConfigObject {
+export function validateHookConfig(config: unknown, agent?: HookAgent): HookConfigObject {
   if (!isPlainObject(config)) {
     throw new CliError("Hook config must be a JSON object.");
+  }
+
+  if (agent === "antigravity") {
+    return validateAntigravityHookConfig(config);
   }
 
   const hooks = config.hooks;
@@ -458,6 +486,14 @@ function validateGroupedHookEntries(value: unknown, key: "Stop" | "SessionStart"
 }
 
 function buildHookObject(agent: HookAgent, command: string): HookConfigObject {
+  if (agent === "antigravity") {
+    return {
+      type: "command",
+      command,
+      timeout: HOOK_AGENT_DEFINITIONS.antigravity.defaultTimeoutSeconds,
+    };
+  }
+
   if (agent === "cursor") {
     return {
       command,
@@ -652,6 +688,10 @@ function isExpectedClankerLogHook(hook: HookConfigObject, agent: HookAgent): boo
     return command === buildHookCommand("topchester");
   }
 
+  if (agent === "antigravity") {
+    return command === buildHookCommand("antigravity");
+  }
+
   return (
     command === buildHookCommand("claude") ||
     command === buildClaudeSessionStartCommand() ||
@@ -752,6 +792,10 @@ function configFormat(agent: HookAgent): "JSON" | "YAML" {
 }
 
 function isDirectStopAgent(agent: HookAgent): boolean {
+  if (agent === "antigravity") {
+    return true;
+  }
+
   return agent === "cursor" || agent === "hermes" || agent === "topchester";
 }
 
@@ -819,6 +863,150 @@ function stripJsonc(raw: string): string {
   }
 
   return result.replaceAll(/,\s*([}\]])/g, "$1");
+}
+
+interface AntigravityHookLocation {
+  readonly hookName: string;
+  readonly hookIndex: number;
+  readonly hook: HookConfigObject;
+}
+
+// Antigravity `hooks.json` maps top-level hook names to event configs, with
+// flat handler lists for `Stop`: `{ "<name>": { "Stop": [{ "command": ... }] } }`.
+function validateAntigravityHookConfig(config: HookConfigObject): HookConfigObject {
+  for (const [hookName, spec] of Object.entries(config)) {
+    if (hookName === "$schema") {
+      continue;
+    }
+
+    if (!isPlainObject(spec)) {
+      throw new CliError(`Hook config \`${hookName}\` must be a JSON object.`);
+    }
+
+    const stop = spec.Stop;
+    if (stop === undefined) {
+      continue;
+    }
+
+    if (!Array.isArray(stop)) {
+      throw new CliError(`Hook config \`${hookName}.Stop\` must be an array.`);
+    }
+
+    for (const [hookIndex, hook] of stop.entries()) {
+      if (!isPlainObject(hook)) {
+        throw new CliError(`Hook config \`${hookName}.Stop[${hookIndex}]\` must be an object.`);
+      }
+    }
+  }
+
+  return config;
+}
+
+function findAntigravityHooks(config: HookConfigObject): AntigravityHookLocation[] {
+  const locations: AntigravityHookLocation[] = [];
+
+  for (const [hookName, spec] of Object.entries(config)) {
+    if (!isPlainObject(spec) || !Array.isArray(spec.Stop)) {
+      continue;
+    }
+
+    for (const [hookIndex, hook] of (spec.Stop as unknown[]).entries()) {
+      if (isPlainObject(hook) && isAntigravityClankerLogHook(hook, hookName)) {
+        locations.push({ hookName, hookIndex, hook });
+      }
+    }
+  }
+
+  return locations;
+}
+
+function isAntigravityClankerLogHook(hook: HookConfigObject, hookName: string): boolean {
+  if (
+    hookName === ANTIGRAVITY_HOOK_NAME &&
+    getHookCommand(hook)?.includes("hook antigravity stop")
+  ) {
+    return true;
+  }
+
+  return isExpectedClankerLogHook(hook, "antigravity");
+}
+
+function planInstallAntigravityHook(
+  source: HookConfigObject,
+  command: string,
+  status: HookStatus,
+): HookTransformPlan {
+  const spec = source[ANTIGRAVITY_HOOK_NAME];
+  const enabled = !isPlainObject(spec) || spec.enabled !== false;
+
+  if (status.installed && enabled) {
+    return {
+      action: "already-installed",
+      agent: "antigravity",
+      changed: false,
+      command: status.command ?? command,
+      config: source,
+      summary: "ClankerLog antigravity Stop hook is already installed.",
+    };
+  }
+
+  const nextConfig = cloneHookConfig(planUninstallAntigravityHook(source).config);
+  const nextSpec = isPlainObject(nextConfig[ANTIGRAVITY_HOOK_NAME])
+    ? (nextConfig[ANTIGRAVITY_HOOK_NAME] as HookConfigObject)
+    : {};
+  delete nextSpec.enabled;
+  const stop = ensureDirectStopHooks(nextSpec, "Stop");
+  stop.push(buildHookObject("antigravity", command));
+  nextConfig[ANTIGRAVITY_HOOK_NAME] = nextSpec;
+
+  return {
+    action: "install",
+    agent: "antigravity",
+    changed: true,
+    command,
+    config: nextConfig,
+    summary: "Install ClankerLog antigravity Stop hook.",
+  };
+}
+
+function planUninstallAntigravityHook(source: HookConfigObject): HookTransformPlan {
+  const locations = findAntigravityHooks(source);
+
+  if (locations.length === 0) {
+    return {
+      action: "not-installed",
+      agent: "antigravity",
+      changed: false,
+      config: source,
+      summary: "ClankerLog antigravity Stop hook is not installed.",
+    };
+  }
+
+  const nextConfig = cloneHookConfig(source);
+
+  for (const location of locations.toReversed()) {
+    const spec = nextConfig[location.hookName] as HookConfigObject;
+    const stop = spec.Stop as HookConfigObject[];
+    stop.splice(location.hookIndex, 1);
+
+    if (stop.length === 0) {
+      delete spec.Stop;
+    }
+
+    const remainingKeys = Object.keys(spec).filter((key) => key !== "enabled");
+    if (location.hookName === ANTIGRAVITY_HOOK_NAME && remainingKeys.length === 0) {
+      delete nextConfig[location.hookName];
+    }
+  }
+
+  return {
+    action: "uninstall",
+    agent: "antigravity",
+    changed: true,
+    command: getHookCommand(locations[0]?.hook),
+    config: nextConfig,
+    summary: "Remove ClankerLog antigravity Stop hook.",
+  };
 }
 
 async function fileExists(filePath: string): Promise<boolean> {

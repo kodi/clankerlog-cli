@@ -1,7 +1,7 @@
 # ClankerLog Integrations
 
 This document records the working Codex, Claude Code, Cursor, Hermes,
-Topchester, Opencode, OpenClaw, Pi, and omp hook integrations. Treat it as both a
+Topchester, Antigravity CLI, Opencode, OpenClaw, Pi, and omp hook integrations. Treat it as both a
 runbook for local testing and the manual fallback for `clankerlog setup` and the
 lower-level `clankerlog integrations` helper commands.
 
@@ -257,16 +257,19 @@ clankerlog integrations install claude --model claude-sonnet-4.5
 clankerlog integrations install cursor
 clankerlog integrations install hermes
 clankerlog integrations install topchester
+clankerlog integrations install antigravity
 clankerlog integrations install pi
 clankerlog integrations install openclaw
 clankerlog integrations status codex
 clankerlog integrations status hermes
 clankerlog integrations status topchester
+clankerlog integrations status antigravity
 clankerlog integrations status pi
 clankerlog integrations status openclaw
 clankerlog integrations uninstall codex
 clankerlog integrations uninstall hermes
 clankerlog integrations uninstall topchester
+clankerlog integrations uninstall antigravity
 clankerlog integrations uninstall pi
 clankerlog integrations uninstall openclaw
 ```
@@ -285,8 +288,8 @@ clankerlog integrations uninstall openclaw --dry-run
 The helpers:
 
 - Create missing `~/.codex/hooks.json`, `~/.claude/settings.json`,
-  `~/.cursor/hooks.json`, `~/.hermes/config.yaml`, or
-  `~/.config/topchester/config.jsonc` files.
+  `~/.cursor/hooks.json`, `~/.hermes/config.yaml`,
+  `~/.config/topchester/config.jsonc`, or `~/.gemini/config/hooks.json` files.
 - Create the managed Pi extension file at
   `~/.pi/agent/extensions/clankerlog.ts`.
 - Create the managed OpenClaw hook directory at
@@ -825,4 +828,88 @@ Add `--dry-run` to print the resolved clank payload without sending it:
 ```bash
 printf '%s\n' '{"hook_event_name":"Stop","event":"Stop","cwd":"/Users/kodi/data/personal/clankerlog-cli","workspaceRoot":"/Users/kodi/data/personal/clankerlog-cli","source":"topchester","session_id":"local-test-session","model_id":"anthropic/claude-sonnet-4.5","model_ref":"openrouter/anthropic/claude-sonnet-4.5","taskCompleteAlias":"TaskComplete","finalMessage":"ignore me","status":"completed"}' \
   | /Users/kodi/.local/bin/clankerlog-dev hook topchester stop --dry-run
+```
+
+## Antigravity CLI Stop Hook
+
+The Antigravity CLI (`agy`) runs command hooks from `hooks.json`. ClankerLog
+uses the `Stop` event, which fires when the agent loop finishes a turn and sends
+a JSON payload on stdin that includes the real model name. See
+`docs/drafts/2026-11-28-antigravity-hook-findings.md` for the research notes.
+
+The local path is:
+
+```txt
+agy Stop hook -> clankerlog-dev hook antigravity stop -> local ingestion endpoint -> local D1
+```
+
+User-facing setup should use the helper. `clankerlog setup` detects Antigravity
+from `agy` on `PATH` or the `~/.gemini/antigravity-cli/` directory:
+
+```bash
+clankerlog integrations install antigravity
+```
+
+Antigravity reads global hooks from:
+
+```txt
+~/.gemini/config/hooks.json
+```
+
+Workspace hooks can also live in `<workspace>/.agents/hooks.json`, but the
+helper only manages the global file. The file maps top-level hook names to event
+configs, and `Stop` takes a flat list of handlers. The equivalent config is:
+
+```json
+{
+  "clankerlog": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "clankerlog hook antigravity stop",
+        "timeout": 10
+      }
+    ]
+  }
+}
+```
+
+A Stop payload captured from `agy` 1.5.18 (paths shortened):
+
+```json
+{
+  "artifactDirectoryPath": "~/.gemini/antigravity-cli/brain/<conversation-id>",
+  "continuationActive": false,
+  "conversationId": "cd3e3a2a-1c75-49ae-a81c-3acbab31b9b9",
+  "cwd": "/Users/kodi/data/personal/clankerlog-cli",
+  "error": "",
+  "executionNum": 0,
+  "fullyIdle": true,
+  "hookEventName": "Stop",
+  "lastUserInput": "ignored by ClankerLog",
+  "modelName": "gemini-4-carbon-low",
+  "terminationReason": "NO_TOOL_CALL",
+  "transcriptPath": "~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": ["/Users/kodi/data/personal/clankerlog-cli"]
+}
+```
+
+ClankerLog uses:
+
+- `cwd`, then `workspacePaths[0]`, as the project/workspace to resolve the
+  allow-list entry.
+- `modelName` as the model (`CLANKERLOG_MODEL` overrides it).
+- `antigravity` as the default agent name (`CLANKERLOG_AGENT` overrides it).
+
+The hook always prints `{}` on stdout, because Antigravity expects a JSON object
+and an empty one lets the agent stop. It skips turns where `terminationReason`
+is `ERROR` or `USER_CANCELED`, where `error` is non-empty, or where
+`continuationActive` is `true` (another Stop hook extended a turn that already
+sent a clank). ClankerLog never reads `lastUserInput` or the transcript.
+
+Add `--dry-run` to print the resolved clank payload without sending it:
+
+```bash
+printf '%s\n' '{"conversationId":"local-test","cwd":"/Users/kodi/data/personal/clankerlog-cli","hookEventName":"Stop","modelName":"gemini-4-carbon-low","terminationReason":"NO_TOOL_CALL","continuationActive":false,"error":""}' \
+  | /Users/kodi/.local/bin/clankerlog-dev hook antigravity stop --dry-run
 ```
