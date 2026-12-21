@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handlePing, resolvePing } from "../../src/commands/ping.js";
 import { saveGlobalConfig } from "../../src/config.js";
-import { createMemoryRuntime } from "../helpers.js";
+import { createLinkedWorktreeFixture, createMemoryRuntime } from "../helpers.js";
 
 const originalFetch = globalThis.fetch;
 
@@ -161,6 +161,117 @@ describe("ping command", () => {
     );
 
     expect(runtime.stdoutText()).toContain("Clank accepted: clank_123");
+  });
+
+  it("reports the original repo name when auto-tracking inside a git worktree", async () => {
+    const { baseDir, worktreePath } = await createLinkedWorktreeFixture({
+      repoName: "clankerlog-cli",
+      worktreeName: "wt-ephemeral-123",
+    });
+    const configPath = path.join(baseDir, "global", "config.json");
+    const runtime = createMemoryRuntime({ configPath, cwd: worktreePath });
+    await saveGlobalConfig(configPath, {
+      allowedProjects: [],
+      autoTrackProjects: true,
+    });
+
+    const resolved = await resolvePing(
+      {
+        agent: "codex",
+        model: "gpt-5.5",
+        timestamp: "2026-05-17T20:22:00Z",
+      },
+      runtime,
+    );
+
+    expect(resolved.payload.project.display_name).toBe("clankerlog-cli");
+    expect(resolved.payload.stack).toContain("nodejs");
+  });
+
+  it("inherits allow-list membership and untracked .clankerlog.json from the original repo", async () => {
+    const { baseDir, repoPath, worktreePath } = await createLinkedWorktreeFixture({
+      repoName: "clankerlog-cli",
+      worktreeName: "wt-auth-fix",
+    });
+    const configPath = path.join(baseDir, "global", "config.json");
+    const runtime = createMemoryRuntime({ configPath, cwd: worktreePath });
+
+    await saveGlobalConfig(configPath, {
+      allowedProjects: [{ displayName: "ClankerLog CLI", path: repoPath }],
+      autoTrackProjects: false,
+    });
+
+    const fromAllowList = await resolvePing(
+      {
+        agent: "codex",
+        model: "gpt-5.5",
+        timestamp: "2026-05-17T20:22:00Z",
+      },
+      runtime,
+    );
+    expect(fromAllowList.payload.project.display_name).toBe("ClankerLog CLI");
+
+    await writeFile(
+      path.join(repoPath, ".clankerlog.json"),
+      JSON.stringify({ displayName: "Repo Config Name", stack: ["cloudflare"] }),
+    );
+
+    const fromRepoConfig = await resolvePing(
+      {
+        agent: "codex",
+        model: "gpt-5.5",
+        timestamp: "2026-05-17T20:22:00Z",
+      },
+      runtime,
+    );
+    expect(fromRepoConfig.payload.project.display_name).toBe("Repo Config Name");
+    expect(fromRepoConfig.payload.stack).toContain("cloudflare");
+  });
+
+  it("respects explicit worktree allow-list and local .clankerlog.json overrides", async () => {
+    const { baseDir, repoPath, worktreePath } = await createLinkedWorktreeFixture({
+      repoName: "clankerlog-cli",
+      worktreeName: "wt-override",
+    });
+    const configPath = path.join(baseDir, "global", "config.json");
+    const runtime = createMemoryRuntime({ configPath, cwd: worktreePath });
+
+    await writeFile(
+      path.join(repoPath, ".clankerlog.json"),
+      JSON.stringify({ displayName: "Original Config Name" }),
+    );
+    await saveGlobalConfig(configPath, {
+      allowedProjects: [
+        { displayName: "Original Repo", path: repoPath },
+        { displayName: "Explicit Worktree", path: worktreePath },
+      ],
+      autoTrackProjects: false,
+    });
+
+    const explicitAllow = await resolvePing(
+      {
+        agent: "codex",
+        model: "gpt-5.5",
+        timestamp: "2026-05-17T20:22:00Z",
+      },
+      runtime,
+    );
+    expect(explicitAllow.payload.project.display_name).toBe("Explicit Worktree");
+
+    await writeFile(
+      path.join(worktreePath, ".clankerlog.json"),
+      JSON.stringify({ displayName: "Worktree Local Config" }),
+    );
+
+    const localConfig = await resolvePing(
+      {
+        agent: "codex",
+        model: "gpt-5.5",
+        timestamp: "2026-05-17T20:22:00Z",
+      },
+      runtime,
+    );
+    expect(localConfig.payload.project.display_name).toBe("Worktree Local Config");
   });
 });
 

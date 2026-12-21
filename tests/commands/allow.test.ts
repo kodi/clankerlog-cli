@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../../src/cli.js";
 import { handleAllow } from "../../src/commands/allow.js";
 import { loadGlobalConfig } from "../../src/config.js";
-import { createMemoryRuntime } from "../helpers.js";
+import { createLinkedWorktreeFixture, createMemoryRuntime } from "../helpers.js";
 
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -86,6 +86,41 @@ describe("allow command", () => {
       autoTrackProjects: true,
     });
     expect(stdoutWrite).toHaveBeenCalledWith("Automatic project tracking enabled.\n");
+  });
+
+  it("defaults to the original repo name when allowing inside a git worktree", async () => {
+    const { baseDir, worktreePath } = await createLinkedWorktreeFixture({
+      repoName: "clankerlog-cli",
+      worktreeName: "wt-allow-new",
+    });
+    const configPath = path.join(baseDir, "global", "config.json");
+    const runtime = createMemoryRuntime({ configPath, cwd: worktreePath });
+
+    await handleAllow({}, runtime);
+
+    await expect(loadGlobalConfig(configPath)).resolves.toMatchObject({
+      allowedProjects: [{ displayName: "clankerlog-cli", path: worktreePath }],
+    });
+    expect(runtime.stdoutText()).toContain(`Allowed ${worktreePath} -> clankerlog-cli.`);
+  });
+
+  it("reports already allowed via original repo without duplicating ephemeral worktrees", async () => {
+    const { baseDir, repoPath, worktreePath } = await createLinkedWorktreeFixture({
+      repoName: "clankerlog-cli",
+      worktreeName: "wt-allow-inherited",
+    });
+    const configPath = path.join(baseDir, "global", "config.json");
+    const repoRuntime = createMemoryRuntime({ configPath, cwd: repoPath });
+    const wtRuntime = createMemoryRuntime({ configPath, cwd: worktreePath });
+
+    await handleAllow({ name: "ClankerLog CLI" }, repoRuntime);
+    await handleAllow({}, wtRuntime);
+
+    const config = await loadGlobalConfig(configPath);
+    expect(config.allowedProjects).toEqual([{ displayName: "ClankerLog CLI", path: repoPath }]);
+    expect(wtRuntime.stdoutText()).toContain(
+      `Project already allowed via original repo: ${repoPath} -> ClankerLog CLI.`,
+    );
   });
 });
 

@@ -3,17 +3,23 @@ import {
   ConfigError,
   createDefaultGlobalConfig,
   loadGlobalConfig,
-  loadProjectConfig,
   resolveGlobalConfigPath,
   resolveProjectConfigPath,
 } from "../config.js";
+import { detectGitWorktree, type GitWorktreeInfo } from "../git-worktree.js";
 import { checkAuth } from "../ingest.js";
 import { writeLine } from "../output.js";
 import { formatHomePath } from "../path-display.js";
-import { findAllowedProject, resolveProjectPath, resolveTrackedProject } from "../project.js";
+import {
+  findAllowedProject,
+  loadEffectiveProjectConfig,
+  resolveProjectPath,
+  resolveTrackedProject,
+  type EffectiveProjectConfig,
+} from "../project.js";
 import { redactApiKey } from "../redact.js";
 import { createRuntime, type CliRuntime } from "../runtime.js";
-import { defaultIngestEndpoint, type GlobalConfig, type ProjectConfig } from "../schemas.js";
+import { defaultIngestEndpoint, type GlobalConfig } from "../schemas.js";
 
 const color = {
   blue: (value: string) => `\x1b[34m${value}\x1b[0m`,
@@ -45,16 +51,19 @@ export async function handleDoctor(options: DoctorOptions, runtime: CliRuntime):
   const configPath = resolveGlobalConfigPath({ configPath: runtime.configPath, env: runtime.env });
   const { config, ok: configOk } = await readDoctorConfig(configPath, runtime);
   const projectPath = await resolveProjectPath(runtime.cwd);
-  const projectConfig = await readDoctorProjectConfig(projectPath, runtime);
+  const worktree = await detectGitWorktree(projectPath);
+  const effectiveProjectConfig = await readDoctorProjectConfig(projectPath, worktree, runtime);
+  const projectConfig = effectiveProjectConfig?.config;
   const endpoint =
     options.endpoint ??
     runtime.env.CLANKERLOG_INGEST_URL ??
     config.endpoint ??
     defaultIngestEndpoint;
   const apiKey = options.apiKey ?? runtime.env.CLANKERLOG_API_KEY ?? config.apiKey;
-  const explicitAllowedProject = configOk ? findAllowedProject(config, projectPath) : undefined;
+  const exactAllowedProject = configOk ? findAllowedProject(config, projectPath) : undefined;
+  const allowedProject = configOk ? findAllowedProject(config, projectPath, worktree) : undefined;
   const trackedProject = configOk
-    ? resolveTrackedProject(config, projectPath, projectConfig)
+    ? resolveTrackedProject(config, projectPath, projectConfig, worktree)
     : undefined;
 
   writeLine(
@@ -72,17 +81,28 @@ export async function handleDoctor(options: DoctorOptions, runtime: CliRuntime):
   writeAllowedProjects(config, runtime);
   writeLine(runtime);
 
+  if (worktree) {
+    writeLine(
+      runtime,
+      `git worktree: ${color.blue(worktree.repoName)} (${color.dimGray(formatHomePath(worktree.repoRoot))})`,
+    );
+  }
+
+  const projectSuffix = exactAllowedProject
+    ? ""
+    : allowedProject
+      ? " (via original repo)"
+      : " (auto-tracked)";
+
   writeLine(
     runtime,
     `current project: ${
       trackedProject
-        ? `allowed as ${color.blue(trackedProject.displayName)}${
-            explicitAllowedProject ? "" : " (auto-tracked)"
-          }`
+        ? `allowed as ${color.blue(trackedProject.displayName)}${projectSuffix}`
         : color.yellow("denied")
     }`,
   );
-  writeProjectConfig(projectPath, projectConfig, runtime);
+  writeProjectConfig(projectPath, effectiveProjectConfig, runtime);
 }
 
 async function writeApiCheck(
@@ -171,10 +191,11 @@ async function readDoctorConfig(
 
 async function readDoctorProjectConfig(
   projectPath: string,
+  worktree: GitWorktreeInfo | undefined,
   runtime: CliRuntime,
-): Promise<ProjectConfig | undefined> {
+): Promise<EffectiveProjectConfig | undefined> {
   try {
-    return await loadProjectConfig(projectPath);
+    return await loadEffectiveProjectConfig(projectPath, worktree);
   } catch (error) {
     if (error instanceof ConfigError) {
       writeLine(runtime, `project config error: ${error.message}`);
@@ -206,10 +227,10 @@ function writeAllowedProjects(config: GlobalConfig, runtime: CliRuntime): void {
 
 function writeProjectConfig(
   projectPath: string,
-  projectConfig: ProjectConfig | undefined,
+  effectiveProjectConfig: EffectiveProjectConfig | undefined,
   runtime: CliRuntime,
 ): void {
-  if (!projectConfig) {
+  if (!effectiveProjectConfig) {
     writeLine(
       runtime,
       `project config: missing (${formatHomePath(resolveProjectConfigPath(projectPath))})`,
@@ -217,12 +238,17 @@ function writeProjectConfig(
     return;
   }
 
+  const projectConfig = effectiveProjectConfig.config;
   const stack =
     projectConfig.stack && projectConfig.stack.length > 0
       ? ` stack=${projectConfig.stack.join(",")}`
       : "";
+  const sourceSuffix =
+    effectiveProjectConfig.projectRoot === projectPath
+      ? ""
+      : ` (${formatHomePath(effectiveProjectConfig.configPath)})`;
   writeLine(
     runtime,
-    `project config: ok displayName=${projectConfig.displayName ?? "not set"}${stack}`,
+    `project config: ok displayName=${projectConfig.displayName ?? "not set"}${stack}${sourceSuffix}`,
   );
 }

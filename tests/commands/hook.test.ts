@@ -15,7 +15,7 @@ import {
   handleTopchesterStopHook,
 } from "../../src/commands/hook.js";
 import { saveGlobalConfig } from "../../src/config.js";
-import { createMemoryRuntime } from "../helpers.js";
+import { createLinkedWorktreeFixture, createMemoryRuntime } from "../helpers.js";
 
 const originalFetch = globalThis.fetch;
 const originalStdin = Object.getOwnPropertyDescriptor(process, "stdin");
@@ -69,6 +69,42 @@ describe("codex stop hook", () => {
     });
     expect(JSON.stringify(body)).not.toContain("do not collect me");
     expect(JSON.stringify(body)).not.toContain("transcript.jsonl");
+  });
+
+  it("reports the original repo name when a hook fires inside a linked git worktree", async () => {
+    const { baseDir, repoPath, worktreePath } = await createLinkedWorktreeFixture({
+      repoName: "clankerlog-cli",
+      worktreeName: "codex-wt-9876",
+    });
+    const configPath = path.join(baseDir, "global", "config.json");
+    const fetchMock = vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({ id: "clank_wt", ok: true }), { status: 202 }),
+    );
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    await saveGlobalConfig(configPath, {
+      allowedProjects: [{ displayName: "clankerlog-cli", path: repoPath }],
+      apiKey: "clk_live_hook_secret",
+      endpoint: "https://ingest.dev.clankerlog.ai/v1/clanks",
+    });
+
+    const runtime = createMemoryRuntime({
+      configPath,
+      cwd: baseDir,
+      stdin: JSON.stringify(codexStopPayload({ cwd: worktreePath, model: "gpt-5.5" })),
+    });
+
+    await handleCodexStopHook(runtime);
+
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    const body = JSON.parse(String(request.body));
+    expect(body).toMatchObject({
+      agent: "codex",
+      model: "gpt-5.5",
+      project: { display_name: "clankerlog-cli" },
+      type: "clank",
+    });
   });
 
   it("quietly no-ops when the hook cwd is not allowed", async () => {

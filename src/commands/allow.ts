@@ -1,14 +1,11 @@
 import type { Command } from "commander";
-import {
-  loadGlobalConfig,
-  loadProjectConfig,
-  resolveGlobalConfigPath,
-  saveGlobalConfig,
-} from "../config.js";
+import { loadGlobalConfig, resolveGlobalConfigPath, saveGlobalConfig } from "../config.js";
+import { detectGitWorktree } from "../git-worktree.js";
 import { writeLine } from "../output.js";
 import {
   defaultDisplayName,
   findAllowedProject,
+  loadEffectiveProjectConfig,
   resolveProjectPath,
   upsertAllowedProject,
 } from "../project.js";
@@ -32,6 +29,7 @@ export function registerAllowCommand(program: Command): void {
 
 export async function handleAllow(options: AllowOptions, runtime: CliRuntime): Promise<void> {
   const projectPath = await resolveProjectPath(runtime.cwd);
+  const worktree = await detectGitWorktree(projectPath);
   const configPath = resolveGlobalConfigPath({ configPath: runtime.configPath, env: runtime.env });
   const config = await loadGlobalConfig(configPath);
 
@@ -46,16 +44,31 @@ export async function handleAllow(options: AllowOptions, runtime: CliRuntime): P
     return;
   }
 
-  const existing = findAllowedProject(config, projectPath);
-
-  if (existing) {
-    writeLine(runtime, `Project already allowed: ${existing.path} -> ${existing.displayName}.`);
+  const exactExisting = findAllowedProject(config, projectPath);
+  if (exactExisting) {
+    writeLine(
+      runtime,
+      `Project already allowed: ${exactExisting.path} -> ${exactExisting.displayName}.`,
+    );
     return;
   }
 
-  const projectConfig = await loadProjectConfig(projectPath);
+  const inheritedExisting = worktree
+    ? findAllowedProject(config, projectPath, worktree)
+    : undefined;
+  if (inheritedExisting && !options.name?.trim()) {
+    writeLine(
+      runtime,
+      `Project already allowed via original repo: ${inheritedExisting.path} -> ${inheritedExisting.displayName}.`,
+    );
+    return;
+  }
+
+  const effectiveProjectConfig = await loadEffectiveProjectConfig(projectPath, worktree);
   const displayName =
-    options.name?.trim() || projectConfig?.displayName || defaultDisplayName(projectPath);
+    options.name?.trim() ||
+    effectiveProjectConfig?.config.displayName ||
+    defaultDisplayName(projectPath, worktree);
 
   await saveGlobalConfig(
     configPath,

@@ -6,6 +6,7 @@ import {
   saveGlobalConfig,
   saveProjectConfig,
 } from "../config.js";
+import { detectGitWorktree } from "../git-worktree.js";
 import { writeLine } from "../output.js";
 import { defaultDisplayName, resolveProjectPath, upsertAllowedProject } from "../project.js";
 import { createRuntime, type CliRuntime } from "../runtime.js";
@@ -33,8 +34,10 @@ function collectStack(value: string, previous: string[]): string[] {
 
 export async function handleInit(options: InitOptions, runtime: CliRuntime): Promise<void> {
   const projectPath = await resolveProjectPath(runtime.cwd);
+  const worktree = await detectGitWorktree(projectPath);
   const displayName =
-    options.name?.trim() || (await promptDisplayName(runtime, defaultDisplayName(projectPath)));
+    options.name?.trim() ||
+    (await promptDisplayName(runtime, defaultDisplayName(projectPath, worktree)));
   const stack = parseStackValues(options.stack);
   const configPath = resolveGlobalConfigPath({ configPath: runtime.configPath, env: runtime.env });
   const config = await loadGlobalConfig(configPath);

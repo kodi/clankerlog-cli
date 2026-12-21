@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handleDoctor } from "../../src/commands/doctor.js";
 import { saveGlobalConfig } from "../../src/config.js";
-import { createMemoryRuntime } from "../helpers.js";
+import { createLinkedWorktreeFixture, createMemoryRuntime } from "../helpers.js";
 
 const originalFetch = globalThis.fetch;
 
@@ -120,6 +120,32 @@ describe("doctor command", () => {
     expect(output).toContain("allowed projects: none");
     expect(output).toContain("current project: allowed as");
     expect(output).toContain("(auto-tracked)");
+  });
+
+  it("reports git worktree origin and inherited allow-list/config status", async () => {
+    const { baseDir, repoPath, worktreePath } = await createLinkedWorktreeFixture({
+      repoName: "clankerlog-cli",
+      worktreeName: "wt-doctor-check",
+    });
+    const configPath = path.join(baseDir, "global", "config.json");
+    const runtime = createMemoryRuntime({ configPath, cwd: worktreePath });
+    await writeFile(
+      path.join(repoPath, ".clankerlog.json"),
+      JSON.stringify({ displayName: "Repo Display", stack: ["typescript"] }),
+    );
+    await saveGlobalConfig(configPath, {
+      allowedProjects: [{ displayName: "ClankerLog CLI", path: repoPath }],
+      autoTrackProjects: false,
+    });
+
+    await handleDoctor({}, runtime);
+
+    const output = stripAnsi(runtime.stdoutText());
+    expect(output).toContain(`git worktree: clankerlog-cli (${repoPath})`);
+    expect(output).toContain("current project: allowed as ClankerLog CLI (via original repo)");
+    expect(output).toContain(
+      `project config: ok displayName=Repo Display stack=typescript (${path.join(repoPath, ".clankerlog.json")})`,
+    );
   });
 });
 

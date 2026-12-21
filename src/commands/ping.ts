@@ -1,9 +1,14 @@
 import type { Command } from "commander";
-import { loadGlobalConfig, loadProjectConfig, resolveGlobalConfigPath } from "../config.js";
+import { loadGlobalConfig, resolveGlobalConfigPath } from "../config.js";
 import { CliError } from "../errors.js";
+import { detectGitWorktree } from "../git-worktree.js";
 import { sendClank } from "../ingest.js";
 import { writeLine } from "../output.js";
-import { resolveProjectPath, resolveTrackedProject } from "../project.js";
+import {
+  loadEffectiveProjectConfig,
+  resolveProjectPath,
+  resolveTrackedProject,
+} from "../project.js";
 import { redactApiKey } from "../redact.js";
 import { createRuntime, type CliRuntime } from "../runtime.js";
 import { clankPayloadSchema, defaultIngestEndpoint, type ClankPayload } from "../schemas.js";
@@ -88,10 +93,12 @@ export async function resolvePing(
   runtime: CliRuntime,
 ): Promise<ResolvedPing> {
   const projectPath = await resolveProjectPath(runtime.cwd);
+  const worktree = await detectGitWorktree(projectPath);
   const configPath = resolveGlobalConfigPath({ configPath: runtime.configPath, env: runtime.env });
   const globalConfig = await loadGlobalConfig(configPath);
-  const projectConfig = await loadProjectConfig(projectPath);
-  const trackedProject = resolveTrackedProject(globalConfig, projectPath, projectConfig);
+  const effectiveProjectConfig = await loadEffectiveProjectConfig(projectPath, worktree);
+  const projectConfig = effectiveProjectConfig?.config;
+  const trackedProject = resolveTrackedProject(globalConfig, projectPath, projectConfig, worktree);
 
   if (!trackedProject) {
     throw new CliError(
@@ -122,11 +129,24 @@ export async function resolvePing(
     projectConfig?.stack,
   );
   const detectedStack = await detectStackFromFilenames(projectPath);
+  const isWorktreeLocalConfig =
+    effectiveProjectConfig !== undefined &&
+    (effectiveProjectConfig.projectRoot === projectPath ||
+      effectiveProjectConfig.projectRoot === worktree?.worktreeRoot);
+  const hasExplicitWorktreeEntry =
+    worktree !== undefined &&
+    (trackedProject.path === projectPath || trackedProject.path === worktree.worktreeRoot);
+  const displayName =
+    options.project ??
+    (hasExplicitWorktreeEntry && !isWorktreeLocalConfig
+      ? trackedProject.displayName
+      : (projectConfig?.displayName ?? trackedProject.displayName));
+
   const payload = clankPayloadSchema.parse({
     agent,
     model,
     project: {
-      display_name: options.project ?? projectConfig?.displayName ?? trackedProject.displayName,
+      display_name: displayName,
     },
     stack: mergeStack(explicitStack, detectedStack),
     timestamp: options.timestamp ?? new Date().toISOString(),
