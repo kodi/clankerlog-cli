@@ -79,7 +79,13 @@ clankerlog allow --all
 
 This sets `autoTrackProjects` in the global config. Explicitly allowed projects
 still keep their configured display names; every other project uses its
-`.clankerlog.json` display name when present, otherwise the folder name.
+`.clankerlog.json` display name when present, otherwise the original repository
+name when inside a linked Git worktree, or the folder name.
+
+When running inside a linked Git worktree, ClankerLog detects the original
+repository from `.git` and `commondir` pointers, inherits allow-list membership
+and `.clankerlog.json` from the original repository when not overridden locally,
+and reports the original repository name instead of the worktree folder name.
 
 You can override the public project name when needed. The same `--name` option
 also works with `allow`.
@@ -294,8 +300,9 @@ clankerlog doctor
 ```
 
 `doctor` reports config status, redacted auth status, endpoint, an authenticated
-API check when an API key is configured, allowed projects, current project
-allow-list state, and project-local config. It does not send a clank.
+API check when an API key is configured, allowed projects, detected linked Git
+worktree origin (when inside a worktree), current project allow-list state, and
+project-local config. It does not send a clank.
 
 ## Privacy
 
@@ -308,6 +315,11 @@ Automatic stack detection performs one non-recursive read of the selected
 project root and matches entry names locally. It does not open manifests or
 configuration files, scan source code, traverse subdirectories, call ecosystem
 tools, or send the evidence that produced a tag.
+
+Linked Git worktree detection reads only the `.git` pointer file and its
+`<gitdir>/commondir` path to resolve the original repository root and name. It
+does not spawn `git` or read `.git/config`, remotes, commit history, diffs, or
+source files.
 
 Supported automatic tags are:
 
